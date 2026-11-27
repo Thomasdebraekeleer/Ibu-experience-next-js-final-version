@@ -119,11 +119,8 @@ export function parseCheckoutSession(
     buyerFirstName = sanitizeBuyerName(text ?? null);
   }
 
-  const paymentIntent =
-    typeof session.payment_intent === "object" ? session.payment_intent : null;
   const paidAt = resolveGiftCardPaidAtFromStripe({
     session,
-    paymentIntent,
     checkoutCompletedAt: options?.checkoutCompletedAt,
   });
 

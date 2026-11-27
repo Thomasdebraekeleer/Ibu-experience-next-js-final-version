@@ -42,15 +42,15 @@ export const GIFT_CARD_CATALOG: GiftCardOfferDefinition[] = [
     descriptionKey: "weekStay",
     labels: {
       fr: {
-        title: "Bon prestation (libellé site)",
-        short: "265 € — séjour semaine (à valider)",
+        title: "Séjour en semaine",
+        short: "265 € — séjour semaine",
       },
       "nl-BE": {
-        title: "Bon prestatie (sitenaanduiding)",
-        short: "265 € — weekverblijf (te valideren)",
+        title: "Weekverblijf",
+        short: "265 € — weekverblijf",
       },
     },
-    commercialValidationStatus: "pending_validation",
+    commercialValidationStatus: "validated",
     stripePriceIdEnvKey: "GIFT_CARD_STRIPE_PRICE_ID_265",
     stripePaymentLinkIdEnvKey: "GIFT_CARD_STRIPE_PAYMENT_LINK_ID_265",
   },
@@ -64,15 +64,15 @@ export const GIFT_CARD_CATALOG: GiftCardOfferDefinition[] = [
     descriptionKey: "weekendStay",
     labels: {
       fr: {
-        title: "Bon prestation (libellé site)",
-        short: "315 € — séjour week-end (à valider)",
+        title: "Séjour en week-end",
+        short: "315 € — séjour week-end",
       },
       "nl-BE": {
-        title: "Bon prestatie (sitenaanduiding)",
-        short: "315 € — weekendverblijf (te valideren)",
+        title: "Weekendverblijf",
+        short: "315 € — weekendverblijf",
       },
     },
-    commercialValidationStatus: "pending_validation",
+    commercialValidationStatus: "validated",
     stripePriceIdEnvKey: "GIFT_CARD_STRIPE_PRICE_ID_315",
     stripePaymentLinkIdEnvKey: "GIFT_CARD_STRIPE_PAYMENT_LINK_ID_315",
   },

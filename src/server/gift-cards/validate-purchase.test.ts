@@ -236,13 +236,15 @@ describe("validatePaidGiftCardPurchase", () => {
     if (!result.ok) assert.equal(result.reason, "multiple_lines");
   });
 
-  it("blocks 265 € without commercial override", () => {
+  for (const offerId of ["package_week_265", "package_weekend_315"]) {
+  it(`accepts ${offerId} without commercial override`, () => {
     const result = validatePaidGiftCardPurchase(
-      { ...baseInput, lines: [lineForOffer("package_week_265")] },
+      { ...baseInput, lines: [lineForOffer(offerId)] },
       allowlist,
       { allowPendingCommercial: false }
     );
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.reason, "pending_commercial_validation");
+    assert.equal(result.ok, true);
+    if (result.ok) assert.equal(result.nominalAmountCents, lineForOffer(offerId).amountSubtotalCents);
   });
+  }
 });

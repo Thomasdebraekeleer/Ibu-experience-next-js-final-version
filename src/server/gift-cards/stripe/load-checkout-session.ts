@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { getStripeClient } from "./client";
-import { paymentIntentPaidAt } from "./paid-at";
+import { findCheckoutConfirmationTime } from "./paid-at";
 import {
   fetchCheckoutSessionLineItems,
   parseCheckoutSession,
@@ -8,8 +8,7 @@ import {
 } from "./parse-session";
 
 export async function loadGiftCheckoutSessionFromStripe(
-  sessionId: string,
-  options?: { checkoutCompletedAt?: Date | null }
+  sessionId: string
 ): Promise<ParsedGiftCheckoutSession> {
   const stripe = getStripeClient();
   const session = await stripe.checkout.sessions.retrieve(sessionId, {
@@ -27,31 +26,11 @@ export async function loadGiftCheckoutSessionFromStripe(
     session.line_items ?? undefined
   );
 
-  let checkoutCompletedAt = options?.checkoutCompletedAt ?? null;
-  if (!checkoutCompletedAt) {
-    const events = await stripe.events.list({
-      type: "checkout.session.completed",
-      limit: 25,
-    });
-    const match = events.data.find((ev) => {
-      const obj = ev.data.object as { id?: string };
-      return obj.id === sessionId;
-    });
-    if (match) {
-      checkoutCompletedAt = new Date(match.created * 1000);
-    }
-  }
+  const checkoutCompletedAt = await findCheckoutConfirmationTime(stripe, session);
 
   const parsed = parseCheckoutSession(session, lines, {
     checkoutCompletedAt,
   });
-
-  if (!parsed.paidAt && parsed.paymentStatus === "paid") {
-    if (typeof session.payment_intent === "string") {
-      const pi = await stripe.paymentIntents.retrieve(session.payment_intent);
-      parsed.paidAt = paymentIntentPaidAt(pi);
-    }
-  }
 
   return parsed;
 }
@@ -82,7 +61,9 @@ export async function diagnoseStripeGiftSession(
     session.id,
     session.line_items ?? undefined
   );
-  const parsed = parseCheckoutSession(session, lines);
+  const parsed = parseCheckoutSession(session, lines, {
+    checkoutCompletedAt: await findCheckoutConfirmationTime(stripe, session),
+  });
   return {
     parsed,
     stripeStatus: session.status ?? null,

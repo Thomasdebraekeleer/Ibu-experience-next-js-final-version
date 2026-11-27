@@ -7,7 +7,7 @@ import {
   fetchCheckoutSessionLineItems,
   parseCheckoutSession,
 } from "../stripe/parse-session";
-import { paymentIntentPaidAt } from "../stripe/paid-at";
+import { checkoutConfirmationTime, findCheckoutConfirmationTime } from "../stripe/paid-at";
 import {
   isCheckoutPaymentStatusEligible,
   isCheckoutSessionStatusEligible,
@@ -43,19 +43,12 @@ export async function ensureStripeWebhookEventRow(
       ? String((event.data.object as Stripe.Checkout.Session).id)
       : null;
 
-  try {
-    await db.insert(stripeWebhookEvents).values({
+  await db.insert(stripeWebhookEvents).values({
       stripeEventId: event.id,
       eventType: event.type,
       checkoutSessionId: sessionId,
       processingStatus: "received",
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message.toLowerCase() : "";
-    if (!message.includes("stripe_webhook_events_event_uidx") && !message.includes("unique")) {
-      throw err;
-    }
-  }
+    }).onConflictDoNothing({ target: stripeWebhookEvents.stripeEventId });
 }
 
 export async function finalizeStripeWebhookEvent(
@@ -214,13 +207,10 @@ export async function handleStripeGiftCardWebhookEvent(
       return { httpStatus: 200, body: { received: true, message: "not_eligible" } };
     }
 
-    let paidAtCandidate = parseCheckoutSession(session, [], {
-      checkoutCompletedAt: new Date(event.created * 1000),
-    }).paidAt;
-    if (!paidAtCandidate && typeof session.payment_intent === "string") {
-      const pi = await stripe.paymentIntents.retrieve(session.payment_intent);
-      paidAtCandidate = paymentIntentPaidAt(pi);
-    }
+    // A retried completed event may originally have been unpaid: use the later
+    // async success in that case, rather than backdating the gift card.
+    const confirmedAt = checkoutConfirmationTime(event, session.id)
+      ?? await findCheckoutConfirmationTime(stripe, session);
 
     const lines = await fetchCheckoutSessionLineItems(
       stripe,
@@ -228,18 +218,8 @@ export async function handleStripeGiftCardWebhookEvent(
       session.line_items ?? undefined
     );
     const parsed = parseCheckoutSession(session, lines, {
-      checkoutCompletedAt: new Date(event.created * 1000),
+      checkoutCompletedAt: confirmedAt,
     });
-    if (!parsed.paidAt && paidAtCandidate) {
-      parsed.paidAt = paidAtCandidate;
-    }
-    if (
-      !parsed.paidAt &&
-      session.status === "complete" &&
-      (session.amount_total ?? 0) === 0
-    ) {
-      parsed.paidAt = new Date(event.created * 1000);
-    }
 
     const result = await processPaidCheckoutSession(parsed, event.id);
 

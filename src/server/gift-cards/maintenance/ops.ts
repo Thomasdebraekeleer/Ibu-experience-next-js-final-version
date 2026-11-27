@@ -11,7 +11,9 @@ import {
   diagnoseStripeGiftSession,
   loadGiftCheckoutSessionFromStripe,
 } from "../stripe/load-checkout-session";
+import { giftCardDocumentLocale } from "../document-locale";
 import { buildGiftCardEmail } from "../email/templates";
+import { generateGiftCardPdf } from "../pdf/generate";
 import {
   getFromAddress,
   getReplyToAddress,
@@ -222,6 +224,164 @@ export async function resendGiftCardEmail(sessionId: string, operationSuffix: st
   return sendResult;
 }
 
+export type ManualClientSendOptions = {
+  operationSuffix: string;
+  recipientEmail?: string;
+  siteLocale?: "fr" | "nl-BE";
+  buyerFirstName?: string | null;
+};
+
+/** Renvoi manuel : même code/dates, PDF régénéré selon locale document, destinataire optionnel. */
+export async function sendManualClientGiftCardEmail(
+  sessionId: string,
+  options: ManualClientSendOptions
+) {
+  const db = getDb();
+  const lookup = await lookupGiftCardBySessionId(sessionId);
+  if (!lookup) throw new Error("No gift card for session");
+
+  const { card, purchase } = lookup;
+  if (!purchase.paidAt || !purchase.expiresAt) {
+    throw new Error("Purchase missing paidAt/expiresAt");
+  }
+
+  const to = (options.recipientEmail ?? purchase.buyerEmail).trim();
+  if (!to.includes("@")) {
+    throw new Error("Invalid recipient email");
+  }
+
+  const siteLocale = options.siteLocale ?? (card.locale as "fr" | "nl-BE");
+  const documentLocale = giftCardDocumentLocale(siteLocale);
+
+  const pdf = await generateGiftCardPdf({
+    code: card.code,
+    offerId: card.offerId,
+    nominalAmountCents: card.nominalAmountCents,
+    currency: card.currency,
+    documentLocale,
+    paidAt: purchase.paidAt,
+    expiresAt: purchase.expiresAt,
+    specimen: false,
+  });
+
+  await db
+    .update(giftCards)
+    .set({
+      pdfBytes: pdf.bytes,
+      pdfSha256: pdf.sha256,
+      pdfFilename: pdf.filename,
+      locale: siteLocale,
+      documentLocale,
+    })
+    .where(eq(giftCards.id, card.id));
+
+  const emailContent = buildGiftCardEmail({
+    siteLocale,
+    buyerFullName: purchase.buyerFullName,
+    buyerFirstName: options.buyerFirstName ?? purchase.buyerFirstName,
+    code: card.code,
+    nominalAmountCents: card.nominalAmountCents,
+    currency: card.currency,
+    pdfFilename: pdf.filename,
+    paidAt: purchase.paidAt,
+    expiresAt: purchase.expiresAt,
+  });
+
+  const idempotencyKey = `gift-card-email/${sessionId}/manual/${options.operationSuffix}`;
+
+  const inserted = await db
+    .insert(emailOperations)
+    .values({
+      purchaseId: purchase.id,
+      giftCardId: card.id,
+      operationKind: "manual_resend",
+      idempotencyKey,
+      recipientEmail: to,
+      sendStatus: "pending",
+      emailSubject: emailContent.subject,
+      emailHtml: emailContent.html,
+      emailText: emailContent.text,
+      fromEmail: getFromAddress(),
+      replyToEmail: getReplyToAddress(),
+      contentFrozenAt: new Date(),
+    })
+    .returning();
+
+  const sendResult = await sendGiftCardEmail({
+    to,
+    subject: emailContent.subject,
+    html: emailContent.html,
+    text: emailContent.text,
+    pdfFilename: pdf.filename,
+    pdfBytes: pdf.bytes,
+    idempotencyKey,
+    replyTo: getReplyToAddress(),
+  });
+
+  const operationId = inserted[0]!.id;
+
+  if (!sendResult.ok) {
+    await db
+      .update(emailOperations)
+      .set({
+        sendStatus: sendResult.blockedRecipient
+          ? "blocked_recipient"
+          : sendResult.transient
+            ? "unknown"
+            : "failed",
+        lastError: sendResult.message,
+        attemptCount: 1,
+        lastAttemptAt: new Date(),
+      })
+      .where(eq(emailOperations.id, operationId));
+    throw new Error(sendResult.message);
+  }
+
+  const finalStatus = sendResult.simulated ? "mock_simulated" : "accepted";
+
+  await db
+    .update(emailOperations)
+    .set({
+      sendStatus: finalStatus,
+      resendEmailId:
+        sendResult.ok && !sendResult.simulated
+          ? sendResult.providerMessageId ?? null
+          : null,
+      acceptedAt:
+        sendResult.ok && !sendResult.simulated ? new Date() : null,
+      attemptCount: 1,
+      lastAttemptAt: new Date(),
+    })
+    .where(eq(emailOperations.id, operationId));
+
+  await db
+    .update(stripePurchases)
+    .set({
+      purchaseStatus: sendResult.simulated ? "email_simulated" : "fulfilled",
+      buyerFirstName: options.buyerFirstName ?? purchase.buyerFirstName,
+      locale: siteLocale,
+      updatedAt: new Date(),
+    })
+    .where(eq(stripePurchases.id, purchase.id));
+
+  await audit("manual_client_send", "stripe_checkout_session", sessionId, {
+    operationId,
+    idempotencyKey,
+    recipient: to,
+    siteLocale,
+  });
+
+  return {
+    ok: true as const,
+    code: card.code,
+    recipient: to,
+    providerMessageId: sendResult.simulated
+      ? undefined
+      : sendResult.providerMessageId,
+    pdfFilename: pdf.filename,
+  };
+}
+
 export async function retryFulfillmentFromFixture(
   parsed: ParsedGiftCheckoutSession,
   stripeEventId: string
@@ -297,27 +457,6 @@ export async function diagnoseFulfillmentSession(sessionId: string) {
   };
 }
 
-async function webhookCompletedAtForSession(
-  sessionId: string
-): Promise<Date | null> {
-  const db = getDb();
-  const row = await db
-    .select()
-    .from(stripeWebhookEvents)
-    .where(
-      and(
-        eq(stripeWebhookEvents.checkoutSessionId, sessionId),
-        inArray(stripeWebhookEvents.eventType, [
-          "checkout.session.completed",
-          "checkout.session.async_payment_succeeded",
-        ])
-      )
-    )
-    .orderBy(stripeWebhookEvents.createdAt)
-    .limit(1);
-  return row[0]?.createdAt ?? null;
-}
-
 export async function reprocessFulfillmentSession(
   sessionId: string,
   options: { confirm?: boolean } = {}
@@ -350,10 +489,7 @@ export async function reprocessFulfillmentSession(
     };
   }
 
-  const completedAt = (await webhookCompletedAtForSession(sessionId)) ?? new Date();
-  const parsed = await loadGiftCheckoutSessionFromStripe(sessionId, {
-    checkoutCompletedAt: completedAt,
-  });
+  const parsed = await loadGiftCheckoutSessionFromStripe(sessionId);
 
   const recipient = parsed.buyerEmail?.trim();
   if (!recipient) {

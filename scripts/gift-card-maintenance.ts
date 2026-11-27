@@ -15,7 +15,9 @@ function usage() {
   tsx scripts/gift-card-maintenance.ts diagnose-session --session cs_...
   tsx scripts/gift-card-maintenance.ts reprocess-session --session cs_... [--confirm]
   tsx scripts/gift-card-maintenance.ts reopen-webhooks --session cs_...
-  tsx scripts/gift-card-maintenance.ts production-check`);
+  tsx scripts/gift-card-maintenance.ts production-check
+  tsx scripts/gift-card-maintenance.ts send-test-email --to you@example.com --offer package_week_265 [--locale fr|nl-BE] [--name "Prénom Nom"] [--specimen]
+  tsx scripts/gift-card-maintenance.ts send-client-email --session cs_... --suffix unique --first-name Sofie [--locale nl-BE] [--to email]`);
 }
 
 function sanitizeForCli(value: unknown): unknown {
@@ -129,6 +131,56 @@ async function main() {
       const session = arg("--session");
       if (!session) throw new Error("--session required");
       console.log(JSON.stringify(await ops.reopenWebhookEventsForSession(session), null, 2));
+      break;
+    }
+    case "send-client-email": {
+      const session = arg("--session");
+      const suffix = arg("--suffix");
+      if (!session || !suffix) throw new Error("--session and --suffix required");
+      const locale = arg("--locale");
+      const firstName = arg("--first-name");
+      const to = arg("--to");
+      const siteLocale =
+        locale === "nl-BE" || locale === "nl" ? ("nl-BE" as const) : locale === "fr" ? ("fr" as const) : undefined;
+      console.log(
+        JSON.stringify(
+          await ops.sendManualClientGiftCardEmail(session, {
+            operationSuffix: suffix,
+            recipientEmail: to,
+            siteLocale,
+            buyerFirstName: firstName ?? null,
+          }),
+          null,
+          2
+        )
+      );
+      break;
+    }
+    case "send-test-email": {
+      const to = arg("--to");
+      const offer = arg("--offer");
+      if (!to || !offer) throw new Error("--to and --offer required");
+      const locale = arg("--locale");
+      const name = arg("--name");
+      const specimen = process.argv.includes("--specimen");
+      const mod = await import(
+        "../src/server/gift-cards/maintenance/send-test-email"
+      );
+      const siteLocale =
+        locale === "nl-BE" || locale === "nl" ? ("nl-BE" as const) : ("fr" as const);
+      console.log(
+        JSON.stringify(
+          await mod.sendTestGiftCardEmail({
+            to,
+            offerId: offer,
+            siteLocale,
+            buyerFullName: name ?? null,
+            specimen,
+          }),
+          null,
+          2
+        )
+      );
       break;
     }
     default:

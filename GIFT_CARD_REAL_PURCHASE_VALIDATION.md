@@ -9,7 +9,7 @@ Ce guide prépare **votre** achat live de validation. L’agent n’effectue pas
 | `STRIPE_SECRET_KEY` | `sk_live_…` |
 | `STRIPE_EXPECTED_LIVEMODE` | `live` |
 | `STRIPE_WEBHOOK_SECRET` | secret du endpoint production |
-| `DATABASE_URL` | pooler transactionnel Supabase `:6543` |
+| `DATABASE_URL` | connexion Neon avec pooling (`-pooler`) |
 | `GIFT_CARD_STRIPE_PRICE_ID_*` | prix live des offres utilisées |
 | `GIFT_CARD_EMAIL_MODE` | `resend_allowlisted` pendant la validation |
 | `GIFT_CARD_TEST_RECIPIENT_ALLOWLIST` | **votre** adresse e-mail uniquement |
@@ -27,7 +27,7 @@ npm run gift-card:audit-config
 ## Offre recommandée pour ce test
 
 - **50 € ou 100 €** (`credit_50` / `credit_100`) — offres déjà validées commercialement.
-- **265 € / 315 €** : toujours en `pending_validation` → `needs_review` sans override ; décision crédit/prestation non tranchée.
+- **265 € / 315 €** : prestations activées dans le catalogue, acceptées sans override commercial.
 
 ## Langue du PDF et de l’e-mail
 

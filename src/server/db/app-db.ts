@@ -7,7 +7,7 @@ type SqlClient = ReturnType<typeof postgres>;
 let appSql: SqlClient | null = null;
 let appDb: ReturnType<typeof drizzle<typeof schema>> | null = null;
 
-/** Connexion application (Supabase Transaction pooler, prepare: false). */
+/** Connexion application PostgreSQL avec pooling (Neon), prepare: false. */
 export function getDb() {
   const url = process.env.DATABASE_URL;
   if (!url) {

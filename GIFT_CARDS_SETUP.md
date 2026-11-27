@@ -1,16 +1,16 @@
 # Bons cadeaux IBÙ Experience — configuration et exploitation
 
-Ce document décrit l’automatisation **Stripe Payment Links → webhook → PDF → e-mail Resend**, avec persistance **PostgreSQL (Supabase)** et traitements **Next.js sur Vercel**. Aucun accès aux données depuis le navigateur.
+Ce document décrit l’automatisation **Stripe Payment Links → webhook → PDF → e-mail Resend**, avec persistance **PostgreSQL (Neon)** et traitements **Next.js sur Vercel**. Aucun accès aux données depuis le navigateur.
 
 ## Conditions de lancement V1
 
-- Une seule ligne, quantité **1**, devise **EUR**, sans remise ni taxe additionnelle sur le lien.
-- Émission uniquement si `payment_status === "paid"`.
+- Une seule ligne, quantité **1**, devise **EUR**, sans taxe additionnelle ; remises Stripe vérifiées acceptées.
+- Émission si session complète et paiement `paid`, ou `no_payment_required` avec remise intégrale vérifiée.
 - Filtrage strict par **`price_id`** (allowlist).
-- Offres **265 €** et **315 €** : conditions commerciales **non validées** (crédit vs prestation non tranché) → `needs_review` tant que `GIFT_CARD_ALLOW_PENDING_COMMERCIAL` n’est pas activé.
-- **Validité** : 12 mois calendaires après **paiement confirmé** (`paid_at` Stripe), fuseau **Europe/Brussels** — voir `GIFT_CARD_REAL_PURCHASE_VALIDATION.md`.
+- Offres **265 €** et **315 €** : activées dans le catalogue comme prestations semaine/week-end, sans override commercial.
+- **Validité** : 12 mois calendaires après confirmation Stripe, fuseau **Europe/Brussels**. La date provient de `event.created` sur `checkout.session.completed` déjà payé/gratuit ou `checkout.session.async_payment_succeeded`, jamais de la date de réception du webhook. Les reprises recherchent ces événements avec pagination ; au-delà de leur rétention Stripe (30 jours), l’absence de preuve bloque le traitement au lieu d’inventer une date.
 - **PDF** : modèles Canva servis depuis `src/server/gift-cards/pdf/templates/` (copie déployable des fichiers `public/assets/PDF/`).
-- Pas de validité, remboursement, utilisation partielle ni intégration Lodgify dans cette V1.
+- Pas de remboursement automatique, utilisation partielle ni intégration Lodgify dans cette V1.
 
 ## Architecture
 
@@ -23,16 +23,15 @@ Ce document décrit l’automatisation **Stripe Payment Links → webhook → PD
 | Resend (ou mode `mock`) | Envoi e-mail + pièce jointe |
 | `tsx scripts/gift-card-maintenance.ts` | Opérations serveur (CLI, pas d’UI admin) |
 
-## Supabase — connexions
+## Neon — connexions
 
-Dans le projet Supabase :
+Dans le projet Neon :
 
-1. **Settings → Database → Connection string**
-2. **Application (Vercel)** : **Transaction pooler** (souvent port **6543**) → `DATABASE_URL`
-   - Le client utilise `postgres` avec **`prepare: false`** (obligatoire avec PgBouncer transaction mode).
-3. **Migrations / CLI** : **Direct connection** ou **Session pooler** (port **5432**) → `DATABASE_MIGRATION_URL`
+1. **Connect**, sélectionner la branche et la base de production.
+2. **Application (Vercel)** : pooling activé, hôte avec **`-pooler`** → `DATABASE_URL`. Le client utilise `postgres` avec **`prepare: false`**.
+3. **Migrations** : pooling désactivé, connexion directe → `DATABASE_MIGRATION_URL` (nécessaire au verrou de session du script).
 
-Ne jamais commiter les chaînes complètes. Révoquer l’accès `anon` / `authenticated` sur le schéma `gift_card_internal` (inclus dans la migration SQL).
+Ne jamais commiter les chaînes complètes. Le schéma `gift_card_internal` reste accessible uniquement côté serveur ; les migrations révoquent les droits PUBLIC. Ne pas activer la Data API pour ce schéma.
 
 ### Migrations
 
